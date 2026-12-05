@@ -1,116 +1,88 @@
 import time
-import board
-import busio
 import terminalio
 import displayio
-import digitalio
-from adafruit_bme280 import basic as adafruit_bme280
 from adafruit_display_text import label
 from adafruit_ssd1351 import SSD1351
 from adafruit_display_shapes.sparkline import Sparkline
-from adafruit_display_shapes.rect import Rect
 from adafruit_display_shapes.line import Line
 
+from sensors import initialize_sensors, configure_sensor
+from button import initialize_button
+from display_setup import initialize_display, general_setup
+from info_tab import create_infoTab
+from temperature_graph import create_tempGraph
+from humidity_graph import create_humGraph
+from pressure_graph import create_presGraph
+from altitude_graph import create_altGraph
+# |--- We are setting up our GPIO pins and digital logic here ---|
 
-# |--- We are setting up our GPIO pins and and digital logic here ---|
+# Initialize sensors
+bme280, sensor = initialize_sensors()
+configure_sensor(sensor, bme280)
 
-# Create sensor object, using the board's default I2C bus.
-i2c = busio.I2C(board.GP1, board.GP0)  # SCL, SDA
-bme280 = adafruit_bme280.Adafruit_BME280_I2C(i2c)
-
-# change this to match the location's pressure (hPa) at sea level
-bme280.sea_level_pressure = 996.21
-
-#| Setting up button stuff |
-# Setting up the button
-button = digitalio.DigitalInOut(board.GP22)
-button.switch_to_input(pull = digitalio.Pull.UP)
+# Initialize button
+button = initialize_button()
 
 # Used for cycling through graphs when button pushed
 i = 1
-
 
 # | Setting up the OLED with displayio |
 # Release any resources currently in use for the displays
 displayio.release_displays()
 
-# Setting pins to Pico GP pins
-clk_pin, mosi_pin, reset_pin, dc_pin, cs_pin = board.GP18, board.GP19, board.GP16, board.GP20, board.GP17
-    
-spi = busio.SPI(clock = clk_pin, MOSI = mosi_pin)
-
-display_bus = displayio.FourWire(spi, command = dc_pin, chip_select = cs_pin, reset = reset_pin, baudrate=16000000)
-
+# Setting up dispaly and pins to Pico GPIO pins
+display_bus = general_setup()
 display = SSD1351(display_bus, width=128, height=128)
+
+# This is our root group
+splash = initialize_display(display)
+
+# Graph size for all graphs
+chart_width = 108
+chart_height = 120
+
+# Start position for all graphs
+xStart = 27
+yStart = 8
 
 # |--- Creating canvas and graphs ---|
 
-# This is our root group
-splash = displayio.Group()
-display.root_group = splash
+infoTab, temperature, pressure, altitude, humidity, battery = create_infoTab(splash, bme280, sensor)
+tempGraph = create_tempGraph(splash, bme280, chart_width, chart_height, xStart, yStart)
+# humGraph = create_humGraph(splash, bme280, chart_width, chart_height, yStart)
+# presGraph = create_presGraph(splash, bme280, chart_width, chart_height, xStart, yStart)
+# altGraph = create_altGraph(splash, bme280, chart_width, chart_height, xStart, yStart)
 
 # Our four different graph subgroups
-tempGraph = displayio.Group() # Temperature
+# infoTab = displayio.Group() # Info tab
+# tempGraph = displayio.Group() # Temperature
 humGraph = displayio.Group() # Humidity
 presGraph = displayio.Group() # Atmospheric Pressure
 altGraph = displayio.Group() # Altitude
 
 # Adding graph subgroups to root group
-splash.append(tempGraph)
+# splash.append(infoTab)
+# splash.append(tempGraph)
 splash.append(humGraph)
 splash.append(presGraph)
 splash.append(altGraph)
 
-# Graph size for all graphs
-chart_width = 108
-chart_height = 117
-
-# | Temperature Graph |
-
-# Minimum temp
-temp = 10
-
-# Title
-tempTitle = label.Label(terminalio.FONT,
-                          text = "Temperature °C",
-                          color = 0xffffff,
-                          anchor_point = (1, 0.5),
-                          anchored_position = (128, 5)
-                          )
-tempGraph.append(tempTitle)
-
-# Horizontal lines and y axis labels
-for x in range(123, 8, -int(110/10)):
-    maxTemp_area = label.Label(terminalio.FONT,
-                          text = str(temp),
-                          color = 0xffffff,
-                          anchor_point = (0, 0.5),
-                          anchored_position = (0, x)
-                          )
-    tempGraph.append(maxTemp_area)
-    tempGraph.append(Line(15, x, 123, x, 0x5a5a5a))
-    temp += 2
-    
-# Vertical lines to complete the graph
-for x in range(15, 125, int(120/10)):
-    tempGraph.append(Line(x, 14, x, 123, 0x5a5a5a))
-
-# Dynamic graph line that displays data
+# # Dynamic graph line that displays data
 tempSparkline = Sparkline(width = chart_width,
                        height = chart_height,
                        max_items = 120,
-                       y_min = 10,
-                       y_max = 30,
-                       x = 16,
-                       y = 10,
+                       y_min = bme280.temperature - 2,
+                       y_max = bme280.temperature + 3,
+                       x = xStart + 1,
+                       y = yStart,
                        color = 0x08ff08)
 tempGraph.append(tempSparkline)
-
 
 # | Humidity graph |
 
 # Minumum humidity
-hum = 25
+hum = 0
+# hum = bme280.humidity
 
 # Title
 humTitle = label.Label(terminalio.FONT,
@@ -122,7 +94,7 @@ humTitle = label.Label(terminalio.FONT,
 humGraph.append(humTitle)
 
 # Horizontal lines and y axis labels
-for x in range(123, 8, -int(110/10)):
+for x in range(123, yStart, -int(110/10)):
     maxHum_area = label.Label(terminalio.FONT,
                           text = str(hum),
                           color = 0xffffff,
@@ -130,25 +102,25 @@ for x in range(123, 8, -int(110/10)):
                           anchored_position = (0, x)
                           )
     humGraph.append(maxHum_area)
-    humGraph.append(Line(15, x, 123, x, 0x0000b9))
-    hum += 5
+    humGraph.append(Line(18, x, 126, x, 0x0000b9))
+    hum += 10
     
 # Vertical lines to complete the graph
-for x in range(15, 125, int(120/10)):
-    humGraph.append(Line(x, 14, x, 123, 0x0000b9))
+for x in range(18, 128, 12):
+    humGraph.append(Line(x, 13, x, 123, 0x0000b9))
 
 # Dynamic graph line that displays data
 humSparkline = Sparkline(width = chart_width,
                        height = chart_height,
                        max_items = 120,
-                       y_min = 25,
-                       y_max = 75,
-                       x = 16,
-                       y = 10,
+                       y_min = 0,
+                       y_max = 100,
+                       x = 18,
+                       y = yStart + 4,
                        color = 0xffff00)
 humGraph.append(humSparkline)
 
-# | Atmospheric Pressure Graph
+# | Atmospheric Pressure Graph |
 
 # Minimum pressure
 pres = 870
@@ -185,7 +157,7 @@ presSparkline = Sparkline(width = chart_width,
                        y_min = 870,
                        y_max = 930,
                        x = 19,
-                       y = 10,
+                       y = 14,
                        color = 0x00def0)
 presGraph.append(presSparkline)
 
@@ -224,10 +196,10 @@ for x in range(18, 128, int(120/10)):
 altSparkline = Sparkline(width = chart_width,
                        height = chart_height,
                        max_items = 120,
-                       y_min = alt,
-                       y_max = 1500,
+                       y_min = 500,
+                       y_max = 1200,
                        x = 19,
-                       y = 10,
+                       y = 14,
                        color = 0xff0000)
 altGraph.append(altSparkline)
 
@@ -246,6 +218,7 @@ layerVisibility("show", splash, tempGraph)
 layerVisibility("hide", splash, humGraph)
 layerVisibility("hide", splash, presGraph)
 layerVisibility("hide", splash, altGraph)
+layerVisibility("hide", splash, infoTab)
 
 def switch_view(what_view):
     if what_view == 1:
@@ -253,23 +226,34 @@ def switch_view(what_view):
         layerVisibility("hide", splash, presGraph)
         layerVisibility("hide", splash, altGraph)
         layerVisibility("show", splash, tempGraph)
+        layerVisibility("hide", splash, infoTab)
     elif what_view == 2:
         layerVisibility("show", splash, humGraph)
         layerVisibility("hide", splash, presGraph)
         layerVisibility("hide", splash, altGraph)
         layerVisibility("hide", splash, tempGraph)
+        layerVisibility("hide", splash, infoTab)
     elif what_view == 3:
         layerVisibility("hide", splash, humGraph)
         layerVisibility("show", splash, presGraph)
         layerVisibility("hide", splash, altGraph)
         layerVisibility("hide", splash, tempGraph)
+        layerVisibility("hide", splash, infoTab)
     elif what_view == 4:
         layerVisibility("hide", splash, humGraph)
         layerVisibility("hide", splash, presGraph)
         layerVisibility("show", splash, altGraph)
         layerVisibility("hide", splash, tempGraph)
+        layerVisibility("hide", splash, infoTab)       
+    elif what_view == 5:
+        layerVisibility("hide", splash, humGraph)
+        layerVisibility("hide", splash, presGraph)
+        layerVisibility("hide", splash, altGraph)
+        layerVisibility("hide", splash, tempGraph)
+        layerVisibility("show", splash, infoTab)
 
 while True:
+
     if button.value == False:
         if i == 1:
             switch_view(2)
@@ -281,17 +265,39 @@ while True:
             switch_view(4)
             i = 4
         elif i == 4:
+            switch_view(5)
+            i = 5
+        elif i == 5:
             switch_view(1)
             i = 1
-    
+    if i == 1:
+        print("\nTemperature: %0.1f C" % bme280.temperature)
+        #if bme280.temperature > tempGraph.y:
+    elif i == 2:
+        print("Humidity: %0.1f %%" % bme280.relative_humidity)
+    elif i == 3:
+        print("Pressure: %0.1f hPa" % bme280.pressure)
+    elif i == 4:
+        print("Altitude: %0.2f meters" % bme280.altitude)
+    elif i == 5:
+        temperature.text = str("%.2f"%(bme280.temperature)) + " C"
+        humidity.text = str("%.2f"%(bme280.relative_humidity)) + " %"
+        pressure.text = str("%.2f"%(bme280.pressure)) + " hPa"
+        altitude.text = str("%.2f"%(bme280.altitude)) + " m"
+        
     display.auto_refresh = False
     tempSparkline.add_value(bme280.temperature)
     humSparkline.add_value(bme280.relative_humidity)
     presSparkline.add_value(bme280.pressure)
     altSparkline.add_value(bme280.altitude)
     display.auto_refresh = True
-    print("\nTemperature: %0.1f C" % bme280.temperature)
-    print("Humidity: %0.1f %%" % bme280.relative_humidity)
-    print("Pressure: %0.1f hPa" % bme280.pressure)
-    print("Altitude: %0.2f meters" % bme280.altitude)
+    
+    try:
+        print(
+            "Battery: %0.3f Volts / %0.1f %%"
+            % (sensor.cell_voltage, sensor.cell_percent)
+        )
+    except OSError:
+        print("retry reads")
+    
     time.sleep(0.1)
